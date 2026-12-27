@@ -1,0 +1,55 @@
+name: Linux derle
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # 22.04: eski glibc ile derlenen program yeni dağıtımlarda da çalışır
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Sistem kütüphaneleri (Qt xcb eklentisi için, pakete dahil edilir)
+        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-xinerama0
+      - name: Python paketleri
+        run: pip install -r requirements.txt pyinstaller pytest ezdxf pillow
+      - name: Testler
+        run: pytest -q
+      - name: Derle
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name SadeTarama \
+            --add-data "$PWD/sadetarama/assets:sadetarama/assets" \
+            --exclude-module tkinter --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtPdf --exclude-module PySide6.QtNetwork \
+            sade-tarama.py
+      - name: Paketle
+        run: |
+          mkdir -p pkg/SadeTarama-linux
+          cp -r dist/SadeTarama pkg/SadeTarama-linux/
+          cp packaging/install.sh packaging/uninstall.sh pkg/SadeTarama-linux/
+          cp sadetarama/assets/icon.svg pkg/SadeTarama-linux/sade-tarama.svg
+          tar -C pkg -czf SadeTarama-linux-x86_64.tar.gz SadeTarama-linux
+          ls -la SadeTarama-linux-x86_64.tar.gz
+      - name: Ekran olmadan açılış testi
+        run: |
+          code=0
+          QT_QPA_PLATFORM=offscreen timeout 10 dist/SadeTarama/SadeTarama || code=$?
+          if [ $code -ne 124 ]; then echo "Program açılmadı (kod $code)"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SadeTarama-linux
+          path: SadeTarama-linux-x86_64.tar.gz
+      - name: Indirme sayfasina koy (Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete son-surum --yes --cleanup-tag || true
+          gh release create son-surum SadeTarama-linux-x86_64.tar.gz --title "Sade Tarama (Linux) – son sürüm" \
+            --notes "Arşivi aç, klasördeki install.sh'ı çalıştır. Kaldırmak için uninstall.sh."
